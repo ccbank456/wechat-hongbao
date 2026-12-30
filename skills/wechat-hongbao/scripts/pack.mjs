@@ -50,19 +50,30 @@ export async function inspect(data,type,limit=specs[type][2]){
   return out;
 }
 async function cover(path,position){
-  const im=sharp(path).rotate().toColourspace('srgb');
-  requireTrue((await im.stats()).isOpaque,'主图含透明像素，请先铺满背景');
+  const isRaw=path&&typeof path==='object'&&path.raw;
+  const im=isRaw?sharp(path.data,{raw:path.raw}):sharp(path).rotate().toColourspace('srgb');
+  if(!isRaw)requireTrue((await im.stats()).isOpaque,'主图含透明像素，请先铺满背景');
+  const sized=isRaw&&path.raw.width===957&&path.raw.height===1278?im:im.resize(957,1278,{fit:'cover',position:position||'centre'});
   for(const quality of [95,92,89,85,80,75,70,65,60]){
-    const b=await im.clone().resize(957,1278,{fit:'cover',position:position||'centre'}).jpeg({quality,mozjpeg:true}).toBuffer();
+    const b=await sized.clone().jpeg({quality,mozjpeg:true}).toBuffer();
     if(b.length<=specs.cover[2])return b;
   }
   throw Error('主图仍超过 500 KB，请简化细碎纹理');
 }
 export async function encodePng(input,limit=300000){
-  const src=sharp(input).toColourspace('srgb');
-  const b=await src.clone().png(opt).toBuffer();if(b.length<=limit)return b;
+  const src=(input&&typeof input==='object'&&input.raw?sharp(input.data,{raw:input.raw}):sharp(input)).toColourspace('srgb');
+  const fast=await src.clone().png({compressionLevel:6}).toBuffer();
+  if(fast.length<=limit*0.9)return fast;
+  if(fast.length<=limit*1.15){
+    const b=await src.clone().png(opt).toBuffer();if(b.length<=limit)return b;
+  }
   for(const colours of [256,192,128,96,64]){
-    const c=await src.clone().png({...opt,palette:true,colours,dither:0.4,effort:5}).toBuffer();
+    const c=await src.clone().png({compressionLevel:6,palette:true,colours,dither:0.4,effort:5}).toBuffer();
+    if(c.length<=limit*0.9)return c;
+    if(c.length<=limit*1.15){
+      const c9=await src.clone().png({...opt,palette:true,colours,dither:0.4,effort:5}).toBuffer();
+      if(c9.length<=limit)return c9;
+    }
     if(c.length<=limit)return c;
   }
   throw Error('PNG 超出体积预算，请减少装饰面积或细节，不要缩小整张画布');
@@ -76,17 +87,17 @@ async function render(root,layers,type){
     requireTrue([x,y,w,h].every(Number.isInteger)&&x>=0&&y>=0&&w>0&&h>0&&x+w<=width&&y+h<=height,'图层框越界 '+item.box);
     const src=resolve(root,item.image),meta=await dim(src);
     requireTrue(meta.format==='png' && meta.hasAlpha && (meta.pages||1)===1,item.image+' 需要带透明通道的单帧 PNG');
-    const {data}=await decode(src);
+    const {data,info}=await decode(src);
     let min=255,max=0;
     for(let i=3;i<data.length;i+=4){min=Math.min(min,data[i]);max=Math.max(max,data[i])}
     requireTrue(min===0 && max>=64,item.image+' 没有有效透明背景或内容');
-    const cut=item.trim===false?sharp(src):sharp(src).trim({background:'#00000000',threshold:4});
-    const buff=await cut.toColourspace('srgb').png().toBuffer();
-    const part=await sharp(buff).resize(w,h,{fit:'inside'}).png().toBuffer({resolveWithObject:true});
-    images.push({input:part.data,left:x+Math.floor((w-part.info.width)/2),top:y+Math.floor((h-part.info.height)/2)});
+    const rawImg=sharp(data,{raw:{width:info.width,height:info.height,channels:4}});
+    const cut=item.trim===false?rawImg:rawImg.trim({background:'#00000000',threshold:4});
+    const part=await cut.resize(w,h,{fit:'inside'}).raw().toBuffer({resolveWithObject:true});
+    images.push({input:part.data,raw:{width:part.info.width,height:part.info.height,channels:part.info.channels},left:x+Math.floor((w-part.info.width)/2),top:y+Math.floor((h-part.info.height)/2)});
   }
-  const png=await sharp({create:{width,height,channels:4,background:'#00000000'}}).composite(images).png().toBuffer();
-  return encodePng(png);
+  const canvas=await sharp({create:{width,height,channels:4,background:'#00000000'}}).composite(images).raw().toBuffer();
+  return encodePng({data:canvas,raw:{width,height,channels:4}});
 }
 
 async function checkDir(dir){

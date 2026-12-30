@@ -60,6 +60,9 @@ try{
   assert.deepEqual(await run(['verify',old]),hybrid);
   const red=await sharp(join(dir,'v2/upload/封面图.jpg')).extract({left:450,top:1230,width:1,height:1}).raw().toBuffer();
   [244,86,68].forEach((c,i)=>assert.ok(Math.abs(red[i]-c)<5));
+  await build({bubble:undefined,matte:'crimson'},'v4');
+  const mattePx=await sharp(join(dir,'v4/optional/bubble-background.jpg')).extract({left:10,top:10,width:1,height:1}).raw().toBuffer();
+  [220,20,60].forEach((c,i)=>assert.ok(Math.abs(mattePx[i]-c)<5));
   const src=join(dir,'frames');await mkdir(src);
   await assert.rejects(run(['frames',src,join(dir,'out.zip'),'pendant']),/24/);
   for(let i=1;i<=24;i++)await copyFile(join(dir,'top.png'),join(src,String(i+1).padStart(5,'0')+'.png'));
